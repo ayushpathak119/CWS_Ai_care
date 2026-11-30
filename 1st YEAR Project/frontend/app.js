@@ -7,8 +7,58 @@ let currentPage = 'dashboard';
 let patientsCache = [];
 let draftSections = null;
 let draftRaw = '';
+let localDemo = !['localhost', '127.0.0.1'].includes(location.hostname) || new URLSearchParams(location.search).get('demo') === '1';
+const demoStoreKey = 'carenote_browser_demo';
+
+function getDemoStore() {
+  try { return JSON.parse(localStorage.getItem(demoStoreKey) || '{"user":null,"patients":[],"notes":[]}'); }
+  catch { return { user: null, patients: [], notes: [] }; }
+}
+function setDemoStore(data) { localStorage.setItem(demoStoreKey, JSON.stringify(data)); }
+function staticApi(path, options = {}) {
+  const requestUrl = new URL(path, location.origin);
+  path = requestUrl.pathname;
+  const method = options.method || 'GET';
+  let body = {};
+  try { body = options.body ? JSON.parse(options.body) : {}; } catch {}
+  const store = getDemoStore();
+  const fail = message => { throw new Error(message); };
+  if (path === '/auth/register' && method === 'POST') {
+    if (store.user?.email === String(body.email).toLowerCase()) fail('An account with this email already exists');
+    store.user = { name: body.name, email: String(body.email).toLowerCase(), role: body.role || 'Doctor' };
+    setDemoStore(store); return { access_token: 'local-demo-session', token_type: 'bearer', user: store.user };
+  }
+  if (path === '/auth/me') return store.user || fail('Register a browser demo account first');
+  if (path === '/patients' && method === 'GET') {
+    const q = (requestUrl.searchParams.get('q') || '').toLowerCase();
+    return store.patients.filter(p => p.name.toLowerCase().includes(q)).map(p => ({ ...p, consultations: store.notes.filter(n => n.patient_id === p.id).length }));
+  }
+  if (path === '/patients' && method === 'POST') {
+    const p = { ...body, id: Math.max(0, ...store.patients.map(item => item.id)) + 1, created_at: new Date().toISOString() }; store.patients.unshift(p); setDemoStore(store); return p;
+  }
+  let match = path.match(/^\/patients\/(\d+)(?:\/timeline)?$/);
+  if (match && path.endsWith('/timeline')) return store.notes.filter(n => n.patient_id === Number(match[1])).sort((a,b) => b.created_at.localeCompare(a.created_at));
+  if (match && method === 'PUT') { const index=store.patients.findIndex(p=>p.id===Number(match[1])); if(index<0)fail('Patient not found');store.patients[index]={...store.patients[index],...body};setDemoStore(store);return store.patients[index]; }
+  if (match && method === 'DELETE') { store.patients=store.patients.filter(p=>p.id!==Number(match[1]));store.notes=store.notes.filter(n=>n.patient_id!==Number(match[1]));setDemoStore(store);return null; }
+  if (path === '/notes/generate' && method === 'POST') {
+    const raw = String(body.raw_text || ''); const result = Object.fromEntries(sections.map(s => [s, 'Not specified']));
+    result['Chief complaint'] = raw.split(/[.!?\n]/)[0]?.trim().slice(0,300) || 'Not specified';
+    const patterns = { 'Duration': /\b(?:for|since)\s+[^,.]+/i, 'Observations': /\b(?:BP|blood pressure|pulse|temperature|SpO2)\s+(?:is\s+)?[^,.]+/i, 'Tests advised': /\b(?:test|tests|blood test|x-ray|scan)\s+(?:advised|ordered|recommended)[^,.]*/i, 'Follow-up': /\bfollow[- ]?up\s+(?:after|in|on)[^,.]+/i };
+    for (const [label, pattern] of Object.entries(patterns)) result[label] = raw.match(pattern)?.[0]?.trim() || 'Not specified';
+    return { sections: result, mode: 'demonstration', message: 'Browser demonstration extraction only. Review every field; no AI provider is connected.' };
+  }
+  if (path === '/notes' && method === 'GET') {
+    const q = (requestUrl.searchParams.get('q') || '').toLowerCase(); const status = requestUrl.searchParams.get('status_filter') || '';
+    return store.notes.filter(n => (!q || n.patient.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)) && (!status || n.status===status)).sort((a,b)=>b.created_at.localeCompare(a.created_at));
+  }
+  if (path === '/notes' && method === 'POST') { const patient=store.patients.find(p=>p.id===body.patient_id);if(!patient)fail('Patient not found');const n={...body,id:Math.max(0,...store.notes.map(item=>item.id))+1,patient:patient.name,status:'Draft',created_at:new Date().toISOString()};store.notes.unshift(n);setDemoStore(store);return n; }
+  match = path.match(/^\/notes\/(\d+)(?:\/(approve|pdf))?$/);
+  if(match){const note=store.notes.find(n=>n.id===Number(match[1]));if(!note)fail('Note not found');if(match[2]==='approve'){note.status='Approved';setDemoStore(store);return note;}if(match[2]==='pdf'){if(note.status!=='Approved')fail('Only approved notes can be exported');return note;}if(method==='PUT'){Object.assign(note,body);setDemoStore(store);return note;}if(method==='DELETE'){if(note.status==='Approved')fail('Approved notes cannot be deleted');store.notes=store.notes.filter(n=>n.id!==note.id);setDemoStore(store);return null;}return note;}
+  fail('This feature requires the CareNote API server.');
+}
 
 async function api(path, options = {}) {
+  if (localDemo) return staticApi(path, options);
   const headers = { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers };
   let response;
   try { response = await fetch(`/api${path}`, { ...options, headers, signal: AbortSignal.timeout(25000) }); }
@@ -27,14 +77,15 @@ function toast(message) { const el = document.querySelector('#toast'); el.textCo
 function logo(light = false) { return `<div class="brand"><span class="brand-mark">C</span><span>CareNote<span style="color:var(--teal)"> AI</span></span></div>`; }
 function renderAuth(mode = 'login') {
   const signup = mode === 'register';
-  app.innerHTML = `<main class="auth-wrap"><section class="auth-aside">${logo(true)}<div><h1>Clinical notes,<br>clearly.</h1><p>Spend less time on documentation and more time focused on your patients.</p><p class="safety">AI ASSISTS. DOCTOR DECIDES.</p></div><div class="auth-side-foot">A documentation assistant for healthcare professionals.</div></section><section class="auth-panel"><form class="auth-card" id="auth-form"><div class="mobile-brand">${logo()}</div><h2>${signup ? 'Create your account' : 'Welcome back'}</h2><p class="subtle">${signup ? 'Start a secure workspace for your clinical notes.' : 'Sign in to continue to your workspace.'}</p>${signup ? `<div class="field"><label for="name">Full name</label><input id="name" name="name" autocomplete="name" required minlength="2" placeholder="Dr. Alex Morgan"></div>` : ''}<div class="field"><label for="email">Work email</label><input id="email" name="email" type="email" autocomplete="email" required placeholder="you@clinic.com"></div><div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="${signup?'new-password':'current-password'}" required minlength="${signup?'10':'1'}" placeholder="${signup?'At least 10 characters':'Enter your password'}"></div>${signup ? `<div class="field"><label for="role">Role</label><select id="role" name="role"><option>Doctor</option><option>Administrator</option></select></div>` : ''}<button class="btn btn-teal full" type="submit">${signup?'Create account':'Sign in'}</button><p class="subtle" style="text-align:center;margin-top:20px">${signup?'Already have an account?':'New to CareNote?'} <button class="link-button" type="button" id="auth-switch">${signup?'Sign in':'Create account'}</button></p><p class="subtle" style="font-size:11px;text-align:center;margin-top:30px">Your workspace is private. Never use this demonstration environment with real patient data.</p></form></section></main>`;
+  app.innerHTML = `<main class="auth-wrap"><section class="auth-aside">${logo(true)}<div><h1>Clinical notes,<br>clearly.</h1><p>Spend less time on documentation and more time focused on your patients.</p><p class="safety">AI ASSISTS. DOCTOR DECIDES.</p></div><div class="auth-side-foot">A documentation assistant for healthcare professionals.</div></section><section class="auth-panel"><form class="auth-card" id="auth-form"><div class="mobile-brand">${logo()}</div><h2>${signup ? 'Create your account' : 'Welcome back'}</h2><p class="subtle">${signup ? 'Start a secure workspace for your clinical notes.' : 'Sign in to continue to your workspace.'}</p>${signup ? `<div class="field"><label for="name">Full name</label><input id="name" name="name" autocomplete="name" required minlength="2" placeholder="Dr. Alex Morgan"></div>` : ''}<div class="field"><label for="email">Work email</label><input id="email" name="email" type="email" autocomplete="email" required placeholder="you@clinic.com"></div><div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="${signup?'new-password':'current-password'}" required minlength="${signup?'10':'1'}" placeholder="${signup?'At least 10 characters':'Enter your password'}"></div>${signup ? `<div class="field"><label for="role">Role</label><select id="role" name="role"><option>Doctor</option><option>Administrator</option></select></div>` : ''}<button class="btn btn-teal full" type="submit">${signup?'Create account':'Sign in'}</button><p class="subtle" style="text-align:center;margin-top:20px">${signup?'Already have an account?':'New to CareNote?'} <button class="link-button" type="button" id="auth-switch">${signup?'Sign in':'Create account'}</button></p><p class="subtle" style="font-size:11px;text-align:center;margin-top:30px">${localDemo?'Browser demo only: data stays in this browser and is not secure for real patient records.':'Your workspace is private. Never use this demonstration environment with real patient data.'}</p></form></section></main>`;
   document.querySelector('#auth-switch').onclick = () => renderAuth(signup ? 'login' : 'register');
   document.querySelector('#auth-form').onsubmit = async e => {
     e.preventDefault(); const fd = new FormData(e.currentTarget); const button = e.currentTarget.querySelector('button[type=submit]'); button.disabled = true; button.textContent = 'Please wait…';
     try {
       let result;
       if (signup) result = await api('/auth/register', { method: 'POST', body: JSON.stringify({ name: fd.get('name'), email: fd.get('email'), password: fd.get('password'), role: fd.get('role') }) });
-      else { const form = new URLSearchParams({ username: fd.get('email'), password: fd.get('password') }); result = await fetch('/api/auth/login', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:form }).then(async r => { const b=await r.json(); if(!r.ok) throw new Error(b.detail || 'Unable to sign in'); return b; }); }
+      else if (localDemo) { const saved=getDemoStore(); if(!saved.user || saved.user.email!==String(fd.get('email')).toLowerCase()) throw new Error('No matching browser demo account. Create an account first.'); result={access_token:'local-demo-session',user:saved.user}; }
+      else { const form = new URLSearchParams({ username: fd.get('email'), password: fd.get('password') }); result = await fetch(`/api/auth/login`, { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:form }).then(async r => { const b=await r.json(); if(!r.ok) throw new Error(b.detail || 'Unable to sign in'); return b; }); }
       token = result.access_token; user = result.user; localStorage.setItem(tokenKey, token); renderApp();
     } catch (err) { toast(err.message); button.disabled = false; button.textContent = signup ? 'Create account' : 'Sign in'; }
   };
@@ -53,7 +104,7 @@ async function dashboard() {
   currentPage='dashboard'; shell('<div class="empty">Loading your workspace…</div>');
   try {
     const [patients, notes] = await Promise.all([api('/patients'), api('/notes')]); patientsCache=patients;
-    shell(`${pageHead(`Good ${new Date().getHours()<12?'morning':'day'}, ${esc((user?.name||'Doctor').split(' ')[0])}`, 'Here is the latest from your workspace.', '<button class="btn btn-teal" data-page="new-note">＋ New consultation</button>')}<section class="cards"><article class="stat-card"><div class="stat-label">Total patients</div><div class="stat-number">${patients.length}</div><div class="stat-foot">In your private workspace</div></article><article class="stat-card"><div class="stat-label">Consultations</div><div class="stat-number">${notes.length}</div><div class="stat-foot">Across all patient records</div></article><article class="stat-card"><div class="stat-label">Awaiting review</div><div class="stat-number">${notes.filter(n=>n.status==='Draft').length}</div><div class="stat-foot">Drafts need your approval</div></article></section><section class="panel"><div class="panel-title"><h2>Recent clinical notes</h2><button class="link-button" data-page="notes">View all →</button></div>${notesTable(notes.slice(0,5))}</section><section class="panel"><div class="panel-title"><h2>Recently added patients</h2><button class="link-button" data-page="patients">View all →</button></div>${patientTable(patients.slice(0,5))}</section>`);
+      shell(`${localDemo?'<div class="notice">Browser demo mode: information is saved only in this browser. Authentication and storage are not secure for real patient data.</div>':''}${pageHead(`Good ${new Date().getHours()<12?'morning':'day'}, ${esc((user?.name||'Doctor').split(' ')[0])}`, 'Here is the latest from your workspace.', '<button class="btn btn-teal" data-page="new-note">＋ New consultation</button>')}<section class="cards"><article class="stat-card"><div class="stat-label">Total patients</div><div class="stat-number">${patients.length}</div><div class="stat-foot">In your private workspace</div></article><article class="stat-card"><div class="stat-label">Consultations</div><div class="stat-number">${notes.length}</div><div class="stat-foot">Across all patient records</div></article><article class="stat-card"><div class="stat-label">Awaiting review</div><div class="stat-number">${notes.filter(n=>n.status==='Draft').length}</div><div class="stat-foot">Drafts need your approval</div></article></section><section class="panel"><div class="panel-title"><h2>Recent clinical notes</h2><button class="link-button" data-page="notes">View all →</button></div>${notesTable(notes.slice(0,5))}</section><section class="panel"><div class="panel-title"><h2>Recently added patients</h2><button class="link-button" data-page="patients">View all →</button></div>${patientTable(patients.slice(0,5))}</section>`);
     bindNavigation();
   } catch(e) { shell(`${pageHead('Workspace','Your workspace could not be loaded.')}<div class="notice">${esc(e.message)}</div><button class="btn" onclick="dashboard()">Try again</button>`); }
 }

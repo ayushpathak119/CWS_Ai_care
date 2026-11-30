@@ -11,6 +11,12 @@ A lightweight clinical documentation app with a FastAPI backend and responsive v
 5. Start the API and static website: `python -m uvicorn backend.app.main:app --reload`.
 6. Open http://127.0.0.1:8000. API docs are at `/docs`.
 
+## Deploy the frontend to Netlify
+
+The repository includes `netlify.toml`. Connect the repository to Netlify and deploy with the default build settings; the config publishes `frontend/` and routes missing paths back to `index.html`. For manual drag-and-drop deploys, upload the contents of `frontend/` (including `index.html`, `app.js`, and `styles.css`), not the project root.
+
+On a hosted static site, CareNote automatically opens in **Browser demo mode**. Register a demo account to try patient management, timelines, note drafts, review, and print-to-PDF. Demo records are saved in that browser's local storage only. This mode is not secure and must never be used with real patient data. Netlify serves static files; it does not run this FastAPI backend or PostgreSQL database. A real multi-user deployment requires hosting the API and database separately and connecting the frontend to that service.
+
 SQLite is used by default for a zero-setup local demonstration. Set `DATABASE_URL` to a PostgreSQL SQLAlchemy URL for PostgreSQL. `docker compose up --build` starts the app with PostgreSQL. Database tables are created on startup; production deployments should use a migration tool and a managed database. AI generation requires an `OPENAI_API_KEY`; without it, the API labels its conservative extraction mode as demonstration mode. Never use demo storage for real patient data.
 
 ## Scope and safety
