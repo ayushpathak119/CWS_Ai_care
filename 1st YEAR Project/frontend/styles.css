@@ -686,3 +686,102 @@ td strong {
   display: none;
 }
 
+@media (max-width: 850px) {
+  .auth-wrap {
+    grid-template-columns: 1fr;
+  }
+
+  .auth-aside {
+    display: none;
+  }
+
+  .auth-panel {
+    min-height: 100vh;
+  }
+
+  .mobile-brand {
+    display: block;
+  }
+
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar {
+    position: fixed;
+    z-index: 10;
+    bottom: 0;
+    left: 0;
+    top: 70px;
+    width: 230px;
+    box-shadow: var(--shadow-lg);
+    transform: translateX(-102%);
+    transition: 0.2s;
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+  }
+
+  .mobile-menu {
+    display: inline-flex;
+  }
+
+  .topbar {
+    padding: 0 18px;
+  }
+
+  .main {
+    padding-top: 24px;
+  }
+
+  .note-workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 550px) {
+  .auth-panel {
+    padding: 18px;
+  }
+
+  .auth-card {
+    border: 0;
+    box-shadow: none;
+    padding: 22px 8px;
+  }
+
+  .cards,
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .full-span {
+    grid-column: auto;
+  }
+
+  .page-head {
+    align-items: flex-start;
+  }
+
+  .page-head h1 {
+    font-size: 23px;
+  }
+
+  .doctor-chip .doctor-name {
+    display: none;
+  }
+
+  .top-actions {
+    gap: 8px;
+  }
+
+  .panel {
+    padding: 15px;
+  }
+
+  .main {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
