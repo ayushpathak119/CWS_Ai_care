@@ -13,7 +13,7 @@ A lightweight clinical documentation app with a FastAPI backend and responsive v
 
 ## Public browser demo
 
-Every push to `main` publishes the static frontend to GitHub Pages using `.github/workflows/pages.yml`. The workflow enables Pages on its first run. The site URL is `https://ayushpathak119.github.io/CWS_Ai_care/`.
+Enable GitHub Pages in the repository settings with **Build and deployment → Source: GitHub Actions**. After that one-time setup, every push to `main` publishes the static frontend using `.github/workflows/pages.yml`. The site URL is `https://ayushpathak119.github.io/CWS_Ai_care/`.
 
 On the hosted static site, CareNote opens in **Browser demo mode**. Create a demo account to try patient management, timelines, note drafts, review, and print-to-PDF. Demo records stay in that browser's local storage. This mode is not secure and must never be used with real patient data. GitHub Pages serves static files; it does not run the FastAPI backend or PostgreSQL database. A real multi-user deployment requires hosting the API and database separately and connecting the frontend to that service.
 
